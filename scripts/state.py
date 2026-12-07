@@ -261,6 +261,29 @@ def cmd_guard(a):
     print("ok: %s is open for writing (%s)" % (name, s["stages"][name]["artifact"]))
 
 
+def cmd_upgrade(a):
+    """Replace this game's copy of the script with a newer one.
+
+    A game carries a snapshot of state.py taken at init, so a plugin update
+    never reaches it on its own. This is the one command that closes that gap,
+    and `next` reports when it is needed."""
+    src = os.path.abspath(a.src)
+    if not os.path.exists(src):
+        _die("no script at %s" % src)
+    s = load()
+    shutil.copyfile(src, LOCAL)
+    was = s.get("script_version")
+    # Read the incoming version out of the file we just installed.
+    ver = "unknown"
+    with open(LOCAL, encoding="utf-8") as f:
+        for line in f:
+            if line.startswith("SCRIPT_VERSION"):
+                ver = line.split('"')[1]; break
+    s["script_version"] = ver
+    save(s)
+    print("upgraded %s: %s -> %s" % (LOCAL, was, ver))
+
+
 def cmd_next(a):
     s = load()
     for name, _, _ in STAGES:
@@ -270,6 +293,7 @@ def cmd_next(a):
                 print(json.dumps({
                     "action": "await-approval", "stage": name,
                     "artifact": st["artifact"],
+                    "script_version": SCRIPT_VERSION,
                     "tell_user": "%s changed after it was signed off. Ask the user "
                                  "to review %s and approve it again."
                                  % (name, st["artifact"])}, indent=2))
@@ -278,6 +302,7 @@ def cmd_next(a):
         if st["status"] == "awaiting-approval":
             print(json.dumps({
                 "action": "ask-approval", "stage": name, "gate": st["gate"],
+                "script_version": SCRIPT_VERSION,
                 "artifact": st["artifact"],
                 "tell_user": "Ask the user to approve %s. Show them %s, put the "
                              "decision to them as a question with Approve and "
@@ -285,9 +310,11 @@ def cmd_next(a):
                              % (name, st["artifact"])}, indent=2))
             return
         print(json.dumps({"action": "run-skill", "stage": name,
-                          "skill": "gp-" + name, "status": st["status"]}, indent=2))
+                          "skill": "gp-" + name, "status": st["status"],
+                          "script_version": SCRIPT_VERSION}, indent=2))
         return
-    print(json.dumps({"action": "complete", "stage": None}, indent=2))
+    print(json.dumps({"action": "complete", "stage": None,
+                      "script_version": SCRIPT_VERSION}, indent=2))
 
 
 def main():
@@ -302,6 +329,7 @@ def main():
     q = sub.add_parser("approve");  q.add_argument("stage"); q.add_argument("--by-user", action="store_true"); q.add_argument("--via", choices=("dialog", "command"), default="dialog"); q.set_defaults(fn=cmd_approve)
     q = sub.add_parser("complete"); q.add_argument("stage"); q.set_defaults(fn=cmd_complete)
     q = sub.add_parser("guard");    q.add_argument("stage"); q.set_defaults(fn=cmd_guard)
+    q = sub.add_parser("upgrade");  q.add_argument("--from", dest="src", required=True); q.set_defaults(fn=cmd_upgrade)
     q = sub.add_parser("next");     q.set_defaults(fn=cmd_next)
 
     a = p.parse_args()

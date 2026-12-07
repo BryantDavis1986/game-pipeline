@@ -24,6 +24,19 @@ cd <game repo> && python3 production/_pipeline/state.py next
 If `production/_pipeline/state.py` is missing, this repo has no production yet.
 Bootstrap it once — see **Starting a new game** below.
 
+## Keeping a game's copy current
+
+Each game carries the `state.py` it was initialised with, so a plugin update
+does not reach it. `next` reports the game's `script_version`. If the plugin's
+copy is newer, upgrade that game once:
+
+```
+cd <game repo> && python3 production/_pipeline/state.py upgrade --from <plugin>/scripts/state.py
+```
+
+The installed plugin's folder may carry a suffix such as `game-pipeline~g2`
+after an update, so match on the directory name rather than assuming it.
+
 ## What to do with the result
 
 Read the JSON and take exactly one path.
