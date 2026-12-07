@@ -1,5 +1,6 @@
 {
   "name": "jigwright",
+  "description": "Jigwright's internal plugins for building and shipping games.",
   "owner": { "name": "Jigwright" },
   "plugins": [
     { "name": "game-pipeline", "source": "./" }
