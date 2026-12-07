@@ -1,0 +1,7 @@
+{
+  "name": "jigwright",
+  "owner": { "name": "Jigwright" },
+  "plugins": [
+    { "name": "game-pipeline", "source": "./" }
+  ]
+}
