@@ -12,7 +12,7 @@ import json, os, re, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
-    from state import STAGES, STATE
+    from state import STAGES, STATE, drifted
 except Exception:
     print(json.dumps({}))
     sys.exit(0)
@@ -57,6 +57,15 @@ def main():
     if not prev.get("gate"):
         print(json.dumps(ALLOW)); return
     if prev.get("status") == "approved":
+        # An artifact edited after approval is no longer the thing the user
+        # signed off on, so the gate closes again until they re-approve.
+        if drifted(prev):
+            print(json.dumps(deny(
+                "Stage %d is gated on '%s', which was approved but has changed "
+                "since. %s no longer matches the digest recorded at approval. "
+                "Ask the user to review it and re-approve."
+                % (index, prev_name, prev.get("artifact", "its artifact")))))
+            return
         print(json.dumps(ALLOW)); return
 
     print(json.dumps(deny(

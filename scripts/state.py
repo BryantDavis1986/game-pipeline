@@ -78,6 +78,15 @@ def digest(path):
     return h.hexdigest()[:16]
 
 
+def drifted(st):
+    """True when an approved artifact no longer matches the digest stored at
+    approval. Recording a digest and never checking it is the same as not
+    having one, so every read path below calls this."""
+    if st.get("status") != "approved" or not st.get("approved_digest"):
+        return False
+    return digest(st["artifact"]) != st["approved_digest"]
+
+
 def stage_index(name):
     for i, (n, _, _) in enumerate(STAGES, start=1):
         if n == name or str(i) == str(name):
@@ -116,19 +125,29 @@ def cmd_status(a):
         name = STAGES[i - 1][0]
         st = s["stages"][name]
         prev = STAGES[i - 2][0] if i > 1 else None
-        print(json.dumps({
+        prev_st = s["stages"][prev] if prev else None
+        prev_drift = drifted(prev_st) if prev_st else False
+        out = {
             "stage": name, "index": i, "status": st["status"],
             "artifact": st["artifact"],
+            "drifted": drifted(st),
             "previous_stage": prev,
-            "previous_status": s["stages"][prev]["status"] if prev else None,
-            "unblocked": (prev is None or s["stages"][prev]["status"] == "approved"),
-        }, indent=2))
+            "previous_status": prev_st["status"] if prev_st else None,
+            "unblocked": (prev is None
+                          or (prev_st["status"] == "approved" and not prev_drift)),
+        }
+        if prev_drift:
+            out["blocked_reason"] = (
+                "%s was approved, but %s has changed since. Re-approve it."
+                % (prev, prev_st["artifact"]))
+        print(json.dumps(out, indent=2))
         return
     print("%s  (%s)" % (s["title"], s["slug"]))
     for name, _, _ in STAGES:
         st = s["stages"][name]
         mark = "*" if st["gate"] else " "
-        print("  %2d%s %-10s %s" % (st["index"], mark, name, st["status"]))
+        note = "  <- CHANGED SINCE APPROVAL, re-approve" if drifted(st) else ""
+        print("  %2d%s %-10s %s%s" % (st["index"], mark, name, st["status"], note))
     print("  (* = needs your approval)")
 
 
@@ -172,6 +191,14 @@ def cmd_next(a):
     for name, _, _ in STAGES:
         st = s["stages"][name]
         if st["status"] == "approved":
+            if drifted(st):
+                print(json.dumps({
+                    "action": "await-approval", "stage": name,
+                    "artifact": st["artifact"],
+                    "tell_user": "%s changed after you approved it. Review %s and "
+                                 "re-approve before the pipeline continues."
+                                 % (name, st["artifact"])}, indent=2))
+                return
             continue
         if st["status"] == "awaiting-approval":
             print(json.dumps({"action": "await-approval", "stage": name,
