@@ -64,7 +64,7 @@ Write `production/05-build/build-notes.md`: what was built, what diverged from
 the mockups and why, what is stubbed. Then:
 
 ```
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/state.py" set build draft
+python3 production/_pipeline/state.py complete build
 ```
 
 Invoke `gp-verify`. Do not declare the UI finished yourself — that is

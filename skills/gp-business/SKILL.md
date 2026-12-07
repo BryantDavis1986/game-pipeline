@@ -21,7 +21,11 @@ ad-based business models outright, so that work was wasted.
 
 ## State
 
-!`python3 "${CLAUDE_PLUGIN_ROOT}/scripts/state.py" status --stage 2 2>&1`
+Run this first and read the result:
+
+```
+python3 production/_pipeline/state.py status --stage 2
+```
 
 If the previous stage is not `approved`, stop and say so.
 
@@ -76,7 +80,7 @@ Write `production/02-business/business.md` with `##` headings: Model ·
 Platforms · Ruled out · Revenue model · Assumptions · Kill switch. Then:
 
 ```
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/state.py" set business awaiting-approval
+python3 production/_pipeline/state.py set business awaiting-approval
 ```
 
 Ask the user to review and run `/game-pipeline:gp-approve business`.

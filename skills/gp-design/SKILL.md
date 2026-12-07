@@ -21,7 +21,11 @@ a regenerate, and caught after implementation costs a rebuild. Every screen in
 
 ## State
 
-!`python3 "${CLAUDE_PLUGIN_ROOT}/scripts/state.py" status --stage 4 2>&1`
+Run this first and read the result:
+
+```
+python3 production/_pipeline/state.py status --stage 4
+```
 
 ## Checklist
 
@@ -58,7 +62,7 @@ portal-iframe shape for web. Save to `production/04-design/mockups/`.
 
 Check each against the same rubric `gp-verify` will enforce later, so the
 mockup cannot pass a standard the build is then held to:
-`${CLAUDE_PLUGIN_ROOT}/skills/gp-verify/references/ui-rubric.md`.
+`the plugin's skills/gp-verify/references/ui-rubric.md`.
 
 A mockup that fails the rubric is not a design decision to defend; it is a
 mockup to fix.
@@ -90,7 +94,7 @@ screens, art and models are agreed.
 Screens · Components · Assets · Open questions. Then:
 
 ```
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/state.py" set design awaiting-approval
+python3 production/_pipeline/state.py set design awaiting-approval
 ```
 
 ## Handoff

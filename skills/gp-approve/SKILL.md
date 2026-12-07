@@ -1,39 +1,41 @@
 ---
 name: gp-approve
-description: Records the user's approval of a gated pipeline stage. Only a human can run this.
+description: Records your approval of a gated pipeline stage. Only you can run this; Claude normally asks you with a dialog instead.
 license: Proprietary
 metadata:
-  version: "0.1.0"
+  version: "0.2.0"
   role: gate
 disable-model-invocation: true
 argument-hint: "<stage>  e.g. concept, business, design, ship"
-allowed-tools: Read Bash(python3 *)
+allowed-tools: Read Bash
 ---
 
 # Approve a stage
 
-This skill carries `disable-model-invocation: true`, so Claude cannot run it.
-That is the point: it is the mechanism that makes a gate real rather than a
-promise. `state.py approve` also refuses without `--by-user`, so the gate holds
-even if the frontmatter is edited away.
+You do not normally need this. When a gated stage is ready, Claude asks you
+with a question you answer by choosing, and records what you chose. This skill
+is the typed alternative, and it carries `disable-model-invocation: true` so
+Claude cannot invoke it at all.
 
 ## Run
 
-```
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/state.py" approve $1 --by-user
-```
-
-Then report the new state:
+From the game repository's root:
 
 ```
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/state.py" status
+python3 production/_pipeline/state.py approve $1 --by-user --via command
+```
+
+Then show the new state:
+
+```
+python3 production/_pipeline/state.py status
 ```
 
 ## Before approving
 
-Show the user the artifact's path and confirm it is the version they reviewed.
-Approval stores a digest of the file; if it changes afterwards, the approval no
-longer matches and later stages should say so rather than proceeding quietly.
+Confirm the artifact on disk is the version you read. Approval stores a digest
+of the file; if it changes afterwards the pipeline notices and stops until you
+approve it again.
 
 ## After
 

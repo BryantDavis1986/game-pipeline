@@ -1,21 +1,24 @@
 #!/usr/bin/env python3
-"""Single writer for production/pipeline.json.
+"""Pipeline state for one game. Single writer of production/pipeline.json.
 
-Every stage reads its inputs from disk rather than from conversation, because a
-loaded skill only survives compaction as its first 5000 tokens and a forked
-subagent never sees the chat at all. This file is the one place stage status is
-written, so the gate hook and the router always agree on where a game is.
+Portable by design: `init` copies this script into the game's own repository at
+production/_pipeline/state.py, so from then on every call uses a path relative
+to the repo root and no environment variable, plugin root or absolute path is
+involved. The script always sits on the same filesystem as the state it manages,
+which matters when the agent driving it reaches the repo through a remote shell.
 
-Usage:
-  state.py init  --slug pixel-proof --title "Pixel Proof"
-  state.py status [--stage N]
-  state.py set <stage> <draft|awaiting-approval>
-  state.py approve <stage>          # refuses unless called with --by-user
-  state.py next
+Run every command from the game repository's root:
+
+  python3 production/_pipeline/state.py status
+
+Bootstrap, once per game, from wherever the plugin's copy is readable:
+
+  python3 <plugin>/scripts/state.py init --slug my-game --title "My Game"
 """
-import argparse, datetime, hashlib, json, os, sys
+import argparse, datetime, hashlib, json, os, shutil, sys
 
 SCHEMA_VERSION = 1
+SCRIPT_VERSION = "0.2.0"
 
 STAGES = [
     ("concept",   "01-concept",   "concept.md"),
@@ -30,13 +33,13 @@ STAGES = [
     ("track",     "10-track",     "metrics.md"),
 ]
 
-# Stages a human must approve. Everything else advances on its own once its
-# validator passes, so the pipeline keeps moving while nobody is watching.
+# Stages a human must sign off. Everything else finishes itself with `complete`,
+# so the pipeline keeps moving while nobody is watching.
 GATES = {"concept", "business", "design", "ship"}
 
-STATUSES = ("not-started", "draft", "awaiting-approval", "approved")
 ROOT = "production"
 STATE = os.path.join(ROOT, "pipeline.json")
+LOCAL = os.path.join(ROOT, "_pipeline", "state.py")
 
 
 def _now():
@@ -50,11 +53,12 @@ def _die(msg, code=1):
 
 def load():
     if not os.path.exists(STATE):
-        _die("no %s. Run: state.py init --slug <slug> --title <title>" % STATE, 2)
+        _die("no %s here. Run this from the game repository's root, or run "
+             "`init` first." % STATE, 2)
     with open(STATE, encoding="utf-8") as f:
         s = json.load(f)
     if s.get("schema_version") != SCHEMA_VERSION:
-        _die("pipeline.json is schema v%s, this script is v%s. Migrate before continuing."
+        _die("pipeline.json is schema v%s, this script is v%s. Migrate first."
              % (s.get("schema_version"), SCHEMA_VERSION))
     return s
 
@@ -78,11 +82,16 @@ def digest(path):
     return h.hexdigest()[:16]
 
 
+def settled(st):
+    """A stage the pipeline may advance past."""
+    return st.get("status") in ("approved", "done")
+
+
 def drifted(st):
-    """True when an approved artifact no longer matches the digest stored at
-    approval. Recording a digest and never checking it is the same as not
-    having one, so every read path below calls this."""
-    if st.get("status") != "approved" or not st.get("approved_digest"):
+    """An artifact edited after it was signed off is no longer the thing that
+    was signed off, so recording a digest and never checking it is the same as
+    not having one. Every read path calls this."""
+    if not settled(st) or not st.get("approved_digest"):
         return False
     return digest(st["artifact"]) != st["approved_digest"]
 
@@ -99,6 +108,7 @@ def cmd_init(a):
         _die("%s already exists; refusing to overwrite a production in progress." % STATE)
     s = {
         "schema_version": SCHEMA_VERSION,
+        "script_version": SCRIPT_VERSION,
         "slug": a.slug,
         "title": a.title,
         "created_at": _now(),
@@ -112,10 +122,18 @@ def cmd_init(a):
             "gate": name in GATES,
             "artifact": "%s/%s/%s" % (ROOT, folder, artifact),
             "approved_at": None,
+            "approved_by": None,
             "approved_digest": None,
         }
     save(s)
+
+    # Self-install, so later calls need no plugin root and no absolute path.
+    os.makedirs(os.path.dirname(LOCAL), exist_ok=True)
+    me = os.path.abspath(__file__)
+    if os.path.abspath(LOCAL) != me:
+        shutil.copyfile(me, LOCAL)
     print("initialised %s for %s" % (STATE, a.slug))
+    print("installed %s (v%s) — use that path from now on" % (LOCAL, SCRIPT_VERSION))
 
 
 def cmd_status(a):
@@ -129,17 +147,15 @@ def cmd_status(a):
         prev_drift = drifted(prev_st) if prev_st else False
         out = {
             "stage": name, "index": i, "status": st["status"],
-            "artifact": st["artifact"],
+            "artifact": st["artifact"], "gate": st["gate"],
             "drifted": drifted(st),
             "previous_stage": prev,
             "previous_status": prev_st["status"] if prev_st else None,
-            "unblocked": (prev is None
-                          or (prev_st["status"] == "approved" and not prev_drift)),
+            "unblocked": prev is None or (settled(prev_st) and not prev_drift),
         }
         if prev_drift:
-            out["blocked_reason"] = (
-                "%s was approved, but %s has changed since. Re-approve it."
-                % (prev, prev_st["artifact"]))
+            out["blocked_reason"] = ("%s was signed off, but %s has changed since. "
+                                     "Re-approve it." % (prev, prev_st["artifact"]))
         print(json.dumps(out, indent=2))
         return
     print("%s  (%s)" % (s["title"], s["slug"]))
@@ -147,19 +163,23 @@ def cmd_status(a):
         st = s["stages"][name]
         mark = "*" if st["gate"] else " "
         note = "  <- CHANGED SINCE APPROVAL, re-approve" if drifted(st) else ""
-        print("  %2d%s %-10s %s%s" % (st["index"], mark, name, st["status"], note))
-    print("  (* = needs your approval)")
+        by = ""
+        if st["status"] == "approved" and st.get("approved_by"):
+            by = " (via %s)" % st["approved_by"]
+        print("  %2d%s %-10s %s%s%s" % (st["index"], mark, name, st["status"], by, note))
+    print("  (* = needs the user's approval)")
 
 
 def cmd_set(a):
     if a.status not in ("draft", "awaiting-approval"):
-        _die("set only accepts draft or awaiting-approval. Approval is a separate command.")
+        _die("set accepts draft or awaiting-approval. Finishing a stage is "
+             "`approve` (gated) or `complete` (automatic).")
     s = load()
     i = stage_index(a.stage)
     name = STAGES[i - 1][0]
     if i > 1:
         prev = STAGES[i - 2][0]
-        if s["stages"][prev]["status"] != "approved" and s["stages"][prev]["gate"]:
+        if not settled(s["stages"][prev]) and s["stages"][prev]["gate"]:
             _die("stage %d (%s) is gated on %s, which is %s."
                  % (i, name, prev, s["stages"][prev]["status"]))
     s["stages"][name]["status"] = a.status
@@ -168,43 +188,101 @@ def cmd_set(a):
 
 
 def cmd_approve(a):
-    # The approving skill sets disable-model-invocation, so the model cannot
-    # reach this path on its own. The flag makes that explicit in the data too.
+    """Record a human's approval of a gated stage.
+
+    `--via` is how the approval was obtained and is stored in the state, so a
+    reader can tell an approval the user clicked from one typed at a prompt.
+    Nothing here can prove a dialog was shown; what it does is make the claim
+    explicit and auditable rather than implicit.
+    """
     if not a.by_user:
-        _die("approval is user-only. This must come from the gp-approve skill, "
-             "which only a human can invoke.", 3)
+        _die("approval is user-only. It must come from the user's own decision "
+             "— a dialog they answered, or a command they ran.", 3)
     s = load()
     i = stage_index(a.stage)
     name = STAGES[i - 1][0]
     st = s["stages"][name]
+    if not st["gate"]:
+        _die("%s is an automatic stage. Use `complete`." % name, 3)
     if not os.path.exists(st["artifact"]):
         _die("cannot approve %s: %s does not exist." % (name, st["artifact"]))
     st["status"] = "approved"
     st["approved_at"] = _now()
+    st["approved_by"] = a.via
     st["approved_digest"] = digest(st["artifact"])
     save(s)
-    print("%s approved (%s)" % (name, st["approved_digest"]))
+    print("%s approved via %s (%s)" % (name, a.via, st["approved_digest"]))
+
+
+def cmd_complete(a):
+    """Finish an automatic stage. Refuses on a gated one, so it can never
+    become a side door around an approval."""
+    s = load()
+    i = stage_index(a.stage)
+    name = STAGES[i - 1][0]
+    st = s["stages"][name]
+    if st["gate"]:
+        _die("%s is gated: it needs the user's approval, not complete." % name, 3)
+    if not os.path.exists(st["artifact"]):
+        _die("cannot complete %s: %s does not exist." % (name, st["artifact"]))
+    st["status"] = "done"
+    st["approved_at"] = _now()
+    st["approved_by"] = "auto"
+    st["approved_digest"] = digest(st["artifact"])
+    save(s)
+    print("%s done (%s)" % (name, st["approved_digest"]))
+
+
+def cmd_guard(a):
+    """Is writing into this stage allowed right now? Exits non-zero when not.
+
+    The documented check before writing a stage artifact. A hook covers tools
+    that declare a file path; this covers everything else, including shell
+    redirection and scripts, on any surface.
+    """
+    s = load()
+    i = stage_index(a.stage)
+    name = STAGES[i - 1][0]
+    if i > 1:
+        prev_name = STAGES[i - 2][0]
+        prev = s["stages"][prev_name]
+        # Order is the rule: stage N opens when stage N-1 is settled. Whether a
+        # human or the pipeline settled it only changes who closes it.
+        if not settled(prev):
+            how = ("ask the user to review %s and approve it" % prev["artifact"]
+                   if prev["gate"] else
+                   "finish %s first (`complete %s`)" % (prev_name, prev_name))
+            _die("blocked: stage %d (%s) follows %s, which is %s. %s."
+                 % (i, name, prev_name, prev["status"], how), 4)
+        if drifted(prev):
+            _die("blocked: %s was signed off but %s has changed since. Ask the "
+                 "user to review it and approve it again."
+                 % (prev_name, prev["artifact"]), 4)
+    print("ok: %s is open for writing (%s)" % (name, s["stages"][name]["artifact"]))
 
 
 def cmd_next(a):
     s = load()
     for name, _, _ in STAGES:
         st = s["stages"][name]
-        if st["status"] == "approved":
+        if settled(st):
             if drifted(st):
                 print(json.dumps({
                     "action": "await-approval", "stage": name,
                     "artifact": st["artifact"],
-                    "tell_user": "%s changed after you approved it. Review %s and "
-                                 "re-approve before the pipeline continues."
+                    "tell_user": "%s changed after it was signed off. Ask the user "
+                                 "to review %s and approve it again."
                                  % (name, st["artifact"])}, indent=2))
                 return
             continue
         if st["status"] == "awaiting-approval":
-            print(json.dumps({"action": "await-approval", "stage": name,
-                              "artifact": st["artifact"],
-                              "tell_user": "Review %s, then run /game-pipeline:gp-approve %s"
-                                           % (st["artifact"], name)}, indent=2))
+            print(json.dumps({
+                "action": "ask-approval", "stage": name, "gate": st["gate"],
+                "artifact": st["artifact"],
+                "tell_user": "Ask the user to approve %s. Show them %s, put the "
+                             "decision to them as a question with Approve and "
+                             "Request changes, and record only what they choose."
+                             % (name, st["artifact"])}, indent=2))
             return
         print(json.dumps({"action": "run-skill", "stage": name,
                           "skill": "gp-" + name, "status": st["status"]}, indent=2))
@@ -215,13 +293,16 @@ def cmd_next(a):
 def main():
     p = argparse.ArgumentParser(description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--version", action="version", version=SCRIPT_VERSION)
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    q = sub.add_parser("init");    q.add_argument("--slug", required=True); q.add_argument("--title", required=True); q.set_defaults(fn=cmd_init)
-    q = sub.add_parser("status");  q.add_argument("--stage"); q.set_defaults(fn=cmd_status)
-    q = sub.add_parser("set");     q.add_argument("stage"); q.add_argument("status"); q.set_defaults(fn=cmd_set)
-    q = sub.add_parser("approve"); q.add_argument("stage"); q.add_argument("--by-user", action="store_true"); q.set_defaults(fn=cmd_approve)
-    q = sub.add_parser("next");    q.set_defaults(fn=cmd_next)
+    q = sub.add_parser("init");     q.add_argument("--slug", required=True); q.add_argument("--title", required=True); q.set_defaults(fn=cmd_init)
+    q = sub.add_parser("status");   q.add_argument("--stage"); q.set_defaults(fn=cmd_status)
+    q = sub.add_parser("set");      q.add_argument("stage"); q.add_argument("status"); q.set_defaults(fn=cmd_set)
+    q = sub.add_parser("approve");  q.add_argument("stage"); q.add_argument("--by-user", action="store_true"); q.add_argument("--via", choices=("dialog", "command"), default="dialog"); q.set_defaults(fn=cmd_approve)
+    q = sub.add_parser("complete"); q.add_argument("stage"); q.set_defaults(fn=cmd_complete)
+    q = sub.add_parser("guard");    q.add_argument("stage"); q.set_defaults(fn=cmd_guard)
+    q = sub.add_parser("next");     q.set_defaults(fn=cmd_next)
 
     a = p.parse_args()
     a.fn(a)

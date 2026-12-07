@@ -1,7 +1,9 @@
 {
   "name": "game-pipeline",
-  "version": "0.1.0",
-  "description": "Ten-stage production pipeline for shipping small commercial games: concept through business model, design, build, balance, marketing, release and post-launch tracking, with human approval gates enforced by hooks.",
-  "author": { "name": "Jigwright" },
+  "version": "0.2.0",
+  "description": "Ten-stage production pipeline for shipping small commercial games: concept, business model, plan, design, build, verify, balance, marketing, release and post-launch tracking, with four points where a human signs off.",
+  "author": {
+    "name": "Jigwright"
+  },
   "license": "LicenseRef-Proprietary"
 }

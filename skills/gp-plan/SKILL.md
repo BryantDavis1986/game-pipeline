@@ -15,7 +15,11 @@ allowed-tools: Read Write Edit Bash(python3 *) TaskCreate TaskUpdate
 
 ## State
 
-!`python3 "${CLAUDE_PLUGIN_ROOT}/scripts/state.py" status --stage 3 2>&1`
+Run this first and read the result:
+
+```
+python3 production/_pipeline/state.py status --stage 3
+```
 
 ## Checklist
 
@@ -69,7 +73,7 @@ can check, never "polish".
 building · Content pipeline · Balance targets · Milestones. Then:
 
 ```
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/state.py" set plan draft
+python3 production/_pipeline/state.py complete plan
 ```
 
 Invoke `gp-design` and no other skill. This stage is not gated; it advances on

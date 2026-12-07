@@ -65,7 +65,7 @@ If the revenue model only works with paid traffic, that is a stage 2 finding
 that was missed; say so rather than quietly proposing a budget.
 
 ```
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/state.py" set marketing draft
+python3 production/_pipeline/state.py complete marketing
 ```
 
 Then invoke `gp-ship`.

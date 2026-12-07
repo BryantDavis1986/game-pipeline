@@ -60,7 +60,7 @@ report. That is the only mechanism by which ten games get better rather than
 being ten independent attempts.
 
 ```
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/state.py" set track draft
+python3 production/_pipeline/state.py complete track
 ```
 
 ## Gotchas

@@ -1,51 +1,97 @@
 ---
 name: gp-pipeline
-description: Reports where a game production stands and routes to the one stage skill that should run next. Use when the user asks what is next, to continue or resume the pipeline, for production status, or to start a new game. Do not use to carry out a stage; this skill only routes.
+description: Reports where a game production stands and routes to the one stage skill that should run next, and puts a gated stage to the user for approval. Use when the user asks what is next, to continue or resume the pipeline, for production status, to approve a stage, or to start a new game. Do not use to carry out a stage; this skill only routes.
 license: Proprietary
 metadata:
-  version: "0.1.0"
+  version: "0.2.0"
   role: router
-allowed-tools: Read Bash(python3 *)
+allowed-tools: Read Write Bash AskUserQuestion Skill
 ---
 
 # Pipeline router
 
-This skill decides *which* stage runs next. It never performs a stage itself.
+Decides *which* stage runs next, and handles approvals. Never performs a stage.
 
-## Current state
+## Before anything: find the state
 
-!`python3 "${CLAUDE_PLUGIN_ROOT}/scripts/state.py" next 2>&1 || echo '{"action":"no-production"}'`
+Every command runs **from the game repository's root**, and no working
+directory survives between tool calls, so each call starts with `cd`.
 
-## What to do with that
+```
+cd <game repo> && python3 production/_pipeline/state.py next
+```
 
-Read the JSON above and take exactly one of these paths.
+If `production/_pipeline/state.py` is missing, this repo has no production yet.
+Bootstrap it once — see **Starting a new game** below.
+
+## What to do with the result
+
+Read the JSON and take exactly one path.
 
 | `action` | Do this |
 |---|---|
-| `no-production` | No game is in progress here. Ask the user for a title and a slug, then run `state.py init --slug <slug> --title "<title>"` and invoke `gp-concept`. |
-| `run-skill` | Invoke the skill named in `skill` and no other skill. Say which stage you are starting, in one line. |
-| `await-approval` | Stop. Show the user the `tell_user` text. Do not start the next stage and do not approve anything yourself. |
-| `complete` | All ten stages are approved or done. Report the state and ask whether to start the next game. |
+| `run-skill` | Invoke the skill named in `skill`, and no other. Say which stage you are starting, in one line. |
+| `ask-approval` | Put it to the user. See **Approvals** below. Do not start the next stage. |
+| `await-approval` | Same, but the artifact changed after it was signed off. Say so, then ask again. |
+| `complete` | All ten stages are settled. Report and ask whether to start the next game. |
+
+If the script reports no state file, see **Starting a new game**.
+
+## Approvals
+
+Four stages need the user: **concept, business, design, ship**.
+
+When a stage is waiting, **ask with a question the user can answer by
+choosing**, not by typing a command. Use the session's question tool with
+options along the lines of *Approve* and *Request changes*, after telling them
+in two or three lines what the artifact says and what is still open in it.
+
+Record only what they actually chose:
+
+```
+cd <game repo> && python3 production/_pipeline/state.py approve <stage> --by-user --via dialog
+```
+
+If they ask for changes, revise the artifact and ask again.
+
+**Never record an approval the user did not give.** Not from "ok", not from
+"continue", not from them failing to object. The state stores *how* the
+approval was obtained, so a reader can tell a click from a guess. If you are
+reasoning about whether something counted as approval, it did not.
+
+A user may instead run the `gp-approve` skill themselves. That skill is
+deliberately out of your reach.
+
+## Starting a new game
+
+Ask for a title and a slug, then run `init` once from the plugin's copy of the
+script, which installs a copy into the repo:
+
+```
+cd <game repo> && python3 <plugin>/scripts/state.py init --slug <slug> --title "<Title>"
+```
+
+Find `<plugin>` by looking, in order, for a readable `scripts/state.py` under:
+`$CLAUDE_PLUGIN_ROOT`, then `~/.claude/plugins/synced/*/game-pipeline`, then
+`~/.claude/plugins/*/game-pipeline`.
+
+**If the shell that can reach the game repo cannot read any of those** — which
+happens when the repo is on a different machine from the plugin — read the
+script from wherever you *can* read it and write it to
+`<game repo>/production/_pipeline/state.py` yourself, then run `init` from
+there. It is a single dependency-free file. This is a one-time copy per game.
+
+Then invoke `gp-concept`.
 
 ## Why routing is centralised
 
-The stage skills deliberately do not claim generic phrases like "continue" or
-"what's next", so they don't compete with each other for a vague request. This
-skill owns those phrases. If the user names a stage directly, let that stage's
-own skill trigger instead.
-
-## The ten stages
-
-concept, business, plan, design, build, verify, balance, marketing, ship, track.
-
-Four need the user's approval: **concept, business, design, ship**. The rest
-advance on their own once their validator passes, so work continues while
-nobody is watching.
+Stage skills deliberately do not claim phrases like "continue" or "what's
+next", so they never compete for a vague request. This skill owns them. If the
+user names a stage, let that stage's own skill trigger instead.
 
 ## Gotchas
 
-- If `state.py` errors about a schema version, the production folder predates
-  this plugin version. Read `references/state-schema.md` in gp-conventions
-  before touching `pipeline.json`.
-- Never edit `production/pipeline.json` by hand. `state.py` is its only writer,
-  and the gate hook trusts it.
+- Never edit `production/pipeline.json` by hand. `state.py` is its only writer
+  and the gate reads it.
+- A schema-version error means the production predates this plugin version.
+  Read `references/state-schema.md` in `gp-conventions` first.

@@ -19,7 +19,11 @@ Expect several rounds.
 
 ## State
 
-!`python3 "${CLAUDE_PLUGIN_ROOT}/scripts/state.py" status --stage 1 2>&1 || echo "no production yet"`
+Run this first and read the result:
+
+```
+python3 production/_pipeline/state.py status --stage 1  || echo "no production yet"
+```
 
 ## Checklist (copy into your response and tick off)
 
@@ -84,7 +88,7 @@ Write `production/01-concept/concept.md` with one `##` heading per item above,
 spelled exactly as listed. Then:
 
 ```
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/state.py" set concept awaiting-approval
+python3 production/_pipeline/state.py set concept awaiting-approval
 ```
 
 Tell the user to review it and run `/game-pipeline:gp-approve concept`.

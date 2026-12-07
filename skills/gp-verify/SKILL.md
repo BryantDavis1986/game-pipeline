@@ -67,7 +67,7 @@ On `FAIL`, state the defects and invoke `gp-build` to fix them, then run this
 stage again. Do not advance a failing build. On `PASS`:
 
 ```
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/state.py" set verify draft
+python3 production/_pipeline/state.py complete verify
 ```
 
 and invoke `gp-balance`.

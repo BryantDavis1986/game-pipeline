@@ -63,7 +63,7 @@ back to the user as a design question, because it changes the concept they
 approved.
 
 ```
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/state.py" set balance draft
+python3 production/_pipeline/state.py complete balance
 ```
 
 Then invoke `gp-marketing`.
